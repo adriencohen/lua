@@ -50,12 +50,22 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
 ## [Unreleased]
 
 ### Added
-- `Lua.new/1` option `:max_table_elements` (default 1,000,000, was a fixed
-  10,000,000) caps the elements one stdlib call may produce or walk, now
-  also for `string.byte`, `string.unpack`, `utf8.codepoint` and
-  `table.insert`/`remove`.
+- `Lua.new/1` option `:max_table_elements` caps the elements one stdlib call
+  may produce or walk, now also for `string.byte`, `string.unpack`,
+  `utf8.codepoint` and `table.insert`/`remove`. It is on by default; see the
+  breaking default under "Changed".
 
 ### Changed
+- **Breaking default: the element cap is now 1,000,000, was a fixed
+  10,000,000.** With default options these calls now raise on a list of more
+  than 1,000,000 elements, where they used to succeed up to 10,000,000:
+  `table.concat` and `table.move` ("range too large"), the shift in
+  `table.insert` and `table.remove` ("range too large"), and `table.sort`
+  ("array too big", with or without a comparator). `table.unpack` raises "too
+  many results to unpack" at the same limit. The cap is on by default because
+  most hosts run untrusted scripts. A host that works on larger lists raises
+  it with `Lua.new(max_table_elements: 10_000_000)`, or removes it with
+  `Lua.new(max_table_elements: :infinity)`.
 - Pattern matching and stdlib calls whose work grows with their input are
   charged to `:max_instructions`, one instruction per 16 units of work, so a
   backtracking pattern raises `"instruction budget exceeded"` instead of
