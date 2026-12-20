@@ -31,6 +31,8 @@ defmodule Lua.VM.State do
             # cap so an allocation bomb is refused deterministically instead
             # of racing the GC-time heap check.
             max_string_bytes: Limits.max_string_bytes(),
+            # Read only when decoding results to Elixir, never by the executor.
+            max_decode_nodes: Limits.max_decode_nodes(),
             # `max_instructions` is the configured instruction ceiling; `:infinity`
             # (the default) means no limit. The running tally is NOT stored
             # here on the per-opcode hot path — it is threaded as a parameter
@@ -45,6 +47,12 @@ defmodule Lua.VM.State do
             # per opcode.
             instruction_count: 0,
             max_table_elements: Limits.max_element_count(),
+            # `true` while Lua code is running on this state (set by
+            # `Lua.VM.execute/3` and by a top-level `Lua.call_function/3`).
+            # A host callback re-entering Lua sees it and keeps charging the
+            # running evaluation's budget; a call made with it `false` is a
+            # new top-level evaluation and starts from a fresh budget.
+            running: false,
             metatables: %{},
             upvalue_cells: %{},
             open_upvalues: %{},
@@ -75,9 +83,11 @@ defmodule Lua.VM.State do
           call_depth: non_neg_integer(),
           max_call_depth: pos_integer() | :infinity,
           max_string_bytes: pos_integer() | :infinity,
+          max_decode_nodes: pos_integer() | :infinity,
           max_instructions: pos_integer() | :infinity,
           instruction_count: non_neg_integer(),
           max_table_elements: pos_integer() | :infinity,
+          running: boolean(),
           metatables: map(),
           upvalue_cells: map(),
           tables: %{optional(non_neg_integer()) => Table.t()},
@@ -182,10 +192,15 @@ defmodule Lua.VM.State do
   level, without a `call_stack` frame. The caller restores `call_depth`.
   """
   @spec charge_call!(t()) :: t()
-  def charge_call!(%__MODULE__{call_depth: call_depth, instruction_count: instruction_count} = state) do
-    ticked_state = %{state | instruction_count: tick!(state, instruction_count)}
+  def charge_call!(%__MODULE__{max_call_depth: :infinity, instruction_count: recorded} = state),
+    do: %{state | instruction_count: tick!(state, recorded), call_depth: state.call_depth + 1}
+
+  def charge_call!(%__MODULE__{call_depth: call_depth, max_call_depth: max, instruction_count: recorded} = state)
+      when call_depth < max, do: %{state | instruction_count: tick!(state, recorded), call_depth: call_depth + 1}
+
+  def charge_call!(%__MODULE__{instruction_count: recorded} = state) do
+    ticked_state = %{state | instruction_count: tick!(state, recorded)}
     check_call_depth!(ticked_state)
-    %{ticked_state | call_depth: call_depth + 1}
   end
 
   @doc """

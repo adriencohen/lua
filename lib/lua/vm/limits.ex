@@ -38,6 +38,10 @@ defmodule Lua.VM.Limits do
   # Sixteen units cost about the CPU of one Lua loop iteration.
   @work_per_instruction 16
 
+  # 5 million nodes of roughly 5–10 words each: a few hundred MB for a
+  # consumer walking the expanded result.
+  @max_decode_nodes 5_000_000
+
   @doc "The string-size ceiling, in bytes."
   @spec max_string_bytes() :: pos_integer()
   def max_string_bytes, do: @max_string_bytes
@@ -70,6 +74,21 @@ defmodule Lua.VM.Limits do
   @spec charge_elements!(State.t(), list()) :: State.t()
   def charge_elements!(%{max_instructions: :infinity} = state, _list), do: state
   def charge_elements!(state, list), do: charge!(state, length(list))
+
+  @doc "The ceiling on the expanded size of a value decoded to Elixir, in nodes."
+  @spec max_decode_nodes() :: pos_integer()
+  def max_decode_nodes, do: @max_decode_nodes
+
+  @doc "Adds `nodes` to `nodes_used`, or returns `:exhausted` past `max_nodes`."
+  @spec reserve_decode_nodes(non_neg_integer(), non_neg_integer(), pos_integer() | :infinity) ::
+          {:ok, non_neg_integer()} | :exhausted
+  # Under `:infinity` the count is left alone so it never grows into a bignum.
+  def reserve_decode_nodes(nodes_used, _nodes, :infinity), do: {:ok, nodes_used}
+
+  def reserve_decode_nodes(nodes_used, nodes, max_nodes) when nodes_used + nodes <= max_nodes,
+    do: {:ok, nodes_used + nodes}
+
+  def reserve_decode_nodes(_nodes_used, _nodes, _max_nodes), do: :exhausted
 
   @doc """
   Asserts that an as-yet-unallocated string of `bytes` bytes is within the

@@ -137,6 +137,11 @@ defmodule Lua do
     Accepts a positive integer or `:infinity` for no limit. The budget is enforced at loop
     back-edges and call boundaries, so the default `:infinity` path carries no per-instruction
     cost. The budget is fresh per top-level evaluation and recoverable via `pcall`.
+    A top-level `Lua.eval!/2`, `Lua.call_function/3` or `Lua.call_function!/3` starts from a
+    fresh budget, so a host that keeps one `%Lua{}` and calls it repeatedly is never charged
+    for earlier calls. A call made from inside a running evaluation (a host function that a
+    script calls, which calls `Lua.call_function/3`) is part of that evaluation: it is
+    charged to the running budget and call depth and cannot reset them.
 
     Work inside stdlib calls is charged too, one instruction per 16 units: a byte scanned or
     built, an element visited or returned, a pattern-matcher step.
@@ -154,6 +159,15 @@ defmodule Lua do
         iex> {[false, message], _lua} = Lua.eval!(lua, "return pcall(table.unpack, {}, 1, 1000)")
         iex> message =~ "too many results to unpack"
         true
+
+  * `:max_decode_nodes` - (default 5,000,000) caps the expanded size of a result decoded to
+    Elixir, counting the value and every table entry as one node. Past it, decoding raises
+    `Lua.RuntimeException`. On by default, so a result of more than 5,000,000 nodes raises
+    unless the host raises the cap. Accepts a positive integer, or `:infinity` for no limit.
+
+        iex> lua = Lua.new(max_decode_nodes: 100)
+        iex> Lua.eval!(lua, "local t = {} for i = 1, 20 do t = {t, t} end return t")
+        ** (Lua.RuntimeException) Lua runtime error: decoded value exceeds :max_decode_nodes (100)
   """
   @spec new(keyword()) :: t()
   def new(opts \\ []) do
@@ -165,7 +179,8 @@ defmodule Lua do
         max_call_depth: :infinity,
         max_string_bytes: Limits.max_string_bytes(),
         max_instructions: :infinity,
-        max_table_elements: Limits.max_element_count()
+        max_table_elements: Limits.max_element_count(),
+        max_decode_nodes: Limits.max_decode_nodes()
       )
 
     sandboxed = Keyword.fetch!(opts, :sandboxed)
@@ -175,6 +190,7 @@ defmodule Lua do
     max_string_bytes = validate_max_string_bytes!(Keyword.fetch!(opts, :max_string_bytes))
     max_instructions = validate_max_instructions!(Keyword.fetch!(opts, :max_instructions))
     max_table_elements = validate_max_table_elements!(Keyword.fetch!(opts, :max_table_elements))
+    max_decode_nodes = validate_max_decode_nodes!(Keyword.fetch!(opts, :max_decode_nodes))
 
     lua = template(sandboxed, exclude)
 
@@ -186,7 +202,8 @@ defmodule Lua do
           | max_call_depth: max_call_depth,
             max_string_bytes: max_string_bytes,
             max_instructions: max_instructions,
-            max_table_elements: max_table_elements
+            max_table_elements: max_table_elements,
+            max_decode_nodes: max_decode_nodes
         }
     }
   end
@@ -249,6 +266,14 @@ defmodule Lua do
   defp validate_max_table_elements!(other) do
     raise ArgumentError,
           ":max_table_elements must be a positive integer or :infinity, got: #{inspect(other)}"
+  end
+
+  defp validate_max_decode_nodes!(:infinity), do: :infinity
+  defp validate_max_decode_nodes!(nodes) when is_integer(nodes) and nodes > 0, do: nodes
+
+  defp validate_max_decode_nodes!(other) do
+    raise ArgumentError,
+          ":max_decode_nodes must be a positive integer or :infinity, got: #{inspect(other)}"
   end
 
   @doc """
@@ -901,12 +926,28 @@ defmodule Lua do
     {:error, Executor.call_type_error(other, nil, state), state}
   end
 
-  # Host callbacks re-enter Lua through here, so the callee is charged like a library callback.
-  defp charge_and_call(function, args, %State{call_depth: call_depth} = state) do
-    {results, new_state} = call_uncharged(function, args, State.charge_call!(state))
-    {:ok, results, %{new_state | call_depth: call_depth}}
+  # A host call into Lua is charged like a library callback: one instruction and
+  # one level of `call_depth`. When no Lua is running on the state, this is a
+  # top-level host call and starts a fresh budget, exactly as `eval!/2` does;
+  # when Lua is running (a host function called by a script calling back in),
+  # it keeps charging the running evaluation's tally and depth, so a script
+  # cannot reset its own budget through a callback.
+  defp charge_and_call(function, args, %State{max_instructions: :infinity, max_call_depth: :infinity} = state) do
+    {results, new_state} = call_uncharged(function, args, state)
+    {:ok, results, new_state}
   rescue
     e -> {:error, e, recover_state(e, state)}
+  end
+
+  defp charge_and_call(function, args, %State{running: running} = state) do
+    entry = if running, do: state, else: %{state | instruction_count: 0, running: true}
+
+    try do
+      {results, new_state} = call_uncharged(function, args, State.charge_call!(entry))
+      {:ok, results, %{new_state | call_depth: entry.call_depth, running: running}}
+    rescue
+      e -> {:error, e, %{recover_state(e, entry) | running: running}}
+    end
   end
 
   defp call_uncharged({:lua_closure, proto, upvalues}, args, state) do
@@ -1080,16 +1121,20 @@ defmodule Lua do
       iex> Lua.decode!(lua, encoded)
       [{"a", 1}]
 
+  A shared table is decoded once and its term reused wherever it appears again.
+  A reference back to a table still being decoded is left as its `{:tref, id}`.
+
+  A table that lies on a cycle and is reached by more than one path keeps the
+  cuts it got on the first path. When a later path reaches it, it decodes to that
+  same term, with its `{:tref, id}` where the first path cut, and it is not
+  expanded again from the later path's point of view. For
+  `local a = {} local b = {a = a} a.b = b return a, b`, the first result is `a`
+  with `b` inside it, and the second result is `b` holding only the `{:tref, id}`
+  of `a`, not `a` expanded again.
   """
   @spec decode!(t(), term()) :: term()
   def decode!(%__MODULE__{state: state}, value) do
-    value = Display.unwrap(value)
-
-    if not Util.encoded?(value) do
-      raise Lua.RuntimeException, ArgumentError.exception("Failed to decode #{inspect(value)}")
-    end
-
-    Value.decode(value, state)
+    value |> unwrap_encoded!() |> Value.decode(state)
   rescue
     _e in [ArgumentError, KeyError] ->
       reraise Lua.RuntimeException,
@@ -1105,10 +1150,39 @@ defmodule Lua do
       iex> {encoded, lua} = Lua.encode_list!(Lua.new(), [1, %{a: 2}, true])
       iex> Lua.decode_list!(lua, encoded)
       [1, [{"a", 2}], true]
+
+  The values share one walk, so `:max_decode_nodes` applies to the whole list.
   """
   @spec decode_list!(t(), [term()]) :: [term()]
-  def decode_list!(%__MODULE__{} = lua, list) when is_list(list) do
-    Enum.map(list, &decode!(lua, &1))
+  def decode_list!(%__MODULE__{state: state}, list) when is_list(list) do
+    list |> Enum.map(&unwrap_encoded!/1) |> Value.decode_list(state)
+  rescue
+    _e in [ArgumentError, KeyError] ->
+      reraise Lua.RuntimeException,
+              ArgumentError.exception("Failed to decode #{inspect(undecodable_element(list, state))}"),
+              __STACKTRACE__
+  end
+
+  # The element that fails when decoded on its own, so the error names it
+  # instead of printing the whole list. Falls back to the list if none does.
+  defp undecodable_element(list, state), do: Enum.find(list, list, &undecodable?(&1, state))
+
+  defp undecodable?(element, state) do
+    element |> unwrap_encoded!() |> Value.decode(state)
+    false
+  rescue
+    _e in [ArgumentError, KeyError] -> true
+    _e in Lua.RuntimeException -> false
+  end
+
+  defp unwrap_encoded!(value) do
+    value = Display.unwrap(value)
+
+    if not Util.encoded?(value) do
+      raise Lua.RuntimeException, ArgumentError.exception("Failed to decode #{inspect(value)}")
+    end
+
+    value
   end
 
   @doc """

@@ -2504,10 +2504,13 @@ defmodule Lua.VM.Dispatcher do
   # into `Executor`, native callbacks, the loop's own raise sites — so code
   # out there sees the live values.
   #
-  # The first clause makes a repeat crossing free: a loop body that bridges
-  # every iteration without calling anything (a `t[k] = v` write, an
-  # `__index` read) leaves the struct already carrying this frame's stack,
-  # so only the first crossing rebuilds it.
+  # The first clause makes a repeat crossing free only while nothing has
+  # ticked in between: it needs the same frame stack and depth and a struct
+  # tally that already covers the loop-carried one. Under the default
+  # `:infinity` budget the tally never moves, so a loop body that bridges
+  # every iteration (a `t[k] = v` write, an `__index` read) rebuilds the
+  # struct once. Under a finite budget each tick advances the tally, so each
+  # crossing after a tick re-stamps it.
   @compile {:inline, sync: 3, sync: 4}
   defp sync(
          %{call_stack: call_stack, call_depth: call_depth, instruction_count: recorded} = state,
