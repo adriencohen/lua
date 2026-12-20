@@ -1079,8 +1079,16 @@ defmodule Lua do
       iex> Lua.decode!(lua, encoded)
       [{"a", 1}]
 
-  A shared table is decoded once and its term reused. A reference back to a table
-  still being decoded is left as its `{:tref, id}`.
+  A shared table is decoded once and its term reused wherever it appears again.
+  A reference back to a table still being decoded is left as its `{:tref, id}`.
+
+  A table that lies on a cycle and is reached by more than one path keeps the
+  cuts it got on the first path. When a later path reaches it, it decodes to that
+  same term, with its `{:tref, id}` where the first path cut, and it is not
+  expanded again from the later path's point of view. For
+  `local a = {} local b = {a = a} a.b = b return a, b`, the first result is `a`
+  with `b` inside it, and the second result is `b` holding only the `{:tref, id}`
+  of `a`, not `a` expanded again.
   """
   @spec decode!(t(), term()) :: term()
   def decode!(%__MODULE__{state: state}, value) do
@@ -1109,8 +1117,20 @@ defmodule Lua do
   rescue
     _e in [ArgumentError, KeyError] ->
       reraise Lua.RuntimeException,
-              ArgumentError.exception("Failed to decode #{inspect(list)}"),
+              ArgumentError.exception("Failed to decode #{inspect(undecodable_element(list, state))}"),
               __STACKTRACE__
+  end
+
+  # The element that fails when decoded on its own, so the error names it
+  # instead of printing the whole list. Falls back to the list if none does.
+  defp undecodable_element(list, state), do: Enum.find(list, list, &undecodable?(&1, state))
+
+  defp undecodable?(element, state) do
+    element |> unwrap_encoded!() |> Value.decode(state)
+    false
+  rescue
+    _e in [ArgumentError, KeyError] -> true
+    _e in Lua.RuntimeException -> false
   end
 
   defp unwrap_encoded!(value) do

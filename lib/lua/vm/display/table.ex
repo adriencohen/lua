@@ -18,7 +18,11 @@ defmodule Lua.VM.Display.Table do
     Truncated to `Inspect.Opts.limit` entries when rendered. When a
     table (transitively) contains itself — e.g. the `T.__index = T`
     OOP idiom — the recurring occurrence carries `:circular` instead
-    of a snapshot, bounding an otherwise infinite walk. Tables past
+    of a snapshot, bounding an otherwise infinite walk. A table on a
+    cycle is snapshotted once, with the `:circular` marks of the path
+    that reached it first, and that snapshot is reused wherever it
+    appears again, so a later path can show a `:circular` table that
+    is not open on that path. Tables past
     the `:max_decode_nodes` option of `Lua.new/1` carry `:truncated`.
   - `:ref` — the original `{:tref, id}` tuple so callers can
     round-trip the value back into the VM (via `Lua.set!/3`,

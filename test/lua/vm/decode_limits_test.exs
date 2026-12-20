@@ -93,6 +93,18 @@ defmodule Lua.VM.DecodeLimitsTest do
     end
   end
 
+  describe "decode_list!/2 with a stale reference" do
+    test "the error names the bad element, not the whole list" do
+      {[table], lua} = Lua.eval!(Lua.new(), "return {1, 2, 3}", decode: false)
+
+      exception = assert_raise Lua.RuntimeException, fn -> Lua.decode_list!(lua, [table, {:tref, 99_999}]) end
+
+      assert %ArgumentError{} = exception.original
+      assert Exception.message(exception) =~ "Failed to decode {:tref, 99999}"
+      refute Exception.message(exception) =~ "Lua.Table"
+    end
+  end
+
   describe "node counting" do
     test "the value and each table entry count as one node" do
       # 1 + 3 + 2

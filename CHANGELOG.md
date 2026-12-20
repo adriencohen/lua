@@ -52,6 +52,18 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
 ### Added
 - `Lua.new/1` option `:max_decode_nodes` (default 5,000,000) caps the expanded
   size of a decoded result.
+- `Lua.VM.Display.Table`'s public `:peek` field can now be `:truncated`, for a
+  table past `:max_decode_nodes` in a `decode: false` result. Code that matches
+  `:peek` against a list, a map or `:circular` needs a clause for it.
+
+### Changed
+
+- The decoded shape of a table on a cycle that is reached by more than one path
+  changed. It is decoded once, with the cuts it got on the first path, and that
+  term is reused on the later paths, so a later path can hold a `{:tref, id}`
+  (a `:circular` mark in a `decode: false` result) where it used to hold the
+  table's contents. This affects `Lua.eval!/3`, `Lua.decode!/2` and
+  `Lua.decode_list!/2`.
 
 ### Fixed
 
@@ -83,7 +95,7 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
   result is built (#425).
 - Decoding walks a shared table once instead of once per path, so a few
   tables referencing each other no longer expand exponentially after the
-  script ends.
+  script ends (#445).
 - `pcall` and `xpcall` return `"error in host function"` instead of the
   message of an exception raised by host code, which can quote host data.
   Errors raised for the script pass through unchanged. The
