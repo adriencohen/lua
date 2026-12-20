@@ -10,6 +10,19 @@ defmodule Lua.VM.DecodeLimitsTest do
   alias Lua.VM.Table
   alias Lua.VM.Value
 
+  defmodule DecodeAPI do
+    @moduledoc false
+    use Lua.API, scope: "host"
+
+    deflua decode(value), state do
+      Lua.decode!(state, value)
+    end
+
+    deflua decode_all(first, second), state do
+      Lua.decode_list!(state, [first, second])
+    end
+  end
+
   @heap_cap_bytes 64 * 1024 * 1024
   @time_cap_ms 10_000
 
@@ -57,6 +70,26 @@ defmodule Lua.VM.DecodeLimitsTest do
       # 2^65 nodes expanded: never compare or flatten it.
       assert facts.size == :erts_debug.size(doubled_term(levels))
       assert facts.depth == levels
+    end
+  end
+
+  describe "the cap error inside a host function" do
+    @generic "error in host function"
+
+    test "pcall gets no cap text and the host keeps the full message" do
+      lua = Lua.load_api(Lua.new(max_decode_nodes: 3), DecodeAPI)
+
+      assert {[false, @generic], _} =
+               Lua.eval!(lua, "return pcall(host.decode, {1, 2, 3, 4})")
+
+      assert {[false, @generic], _} =
+               Lua.eval!(lua, "return pcall(host.decode_all, {1, 2}, {3, 4})")
+
+      for code <- ["return host.decode({1, 2, 3, 4})", "return host.decode_all({1, 2}, {3, 4})"] do
+        exception = assert_raise Lua.RuntimeException, fn -> Lua.eval!(lua, code) end
+        assert %ArgumentError{} = exception.original
+        assert Exception.message(exception) =~ "decoded value exceeds :max_decode_nodes (3)"
+      end
     end
   end
 

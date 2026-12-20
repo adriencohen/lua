@@ -305,7 +305,8 @@ defmodule Lua.VM.Value do
         {memo, nodes_used}
 
       :exhausted ->
-        raise Lua.RuntimeException, "decoded value exceeds :max_decode_nodes (#{max_decode_nodes})"
+        raise Lua.RuntimeException,
+              ArgumentError.exception("decoded value exceeds :max_decode_nodes (#{max_decode_nodes})")
     end
   end
 end
