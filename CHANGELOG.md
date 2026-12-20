@@ -50,14 +50,25 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
 ## [Unreleased]
 
 ### Added
-- `Lua.new/1` option `:max_decode_nodes` (default 5,000,000) caps the expanded
-  size of a decoded result.
+- `Lua.new/1` option `:max_decode_nodes` caps the expanded size of a decoded
+  result. It is on by default (5,000,000); see the breaking default under
+  "Changed".
 - `Lua.VM.Display.Table`'s public `:peek` field can now be `:truncated`, for a
   table past `:max_decode_nodes` in a `decode: false` result. Code that matches
   `:peek` against a list, a map or `:circular` needs a clause for it.
 
 ### Changed
 
+- **Breaking default: decoding a result of more than 5,000,000 nodes now
+  raises.** With default options, `Lua.eval!/3`, `Lua.decode!/2` and
+  `Lua.decode_list!/2` raise a `Lua.RuntimeException` ("decoded value exceeds
+  `:max_decode_nodes`") where they used to succeed. The count is over every
+  node, not only nodes repeated by sharing: the value and each table entry
+  count as one, so a plain flat table of 5,000,001 entries raises too. The cap
+  is on by default because most hosts run untrusted scripts. A host that
+  returns large results on purpose raises it with
+  `Lua.new(max_decode_nodes: 20_000_000)`, or removes it with
+  `Lua.new(max_decode_nodes: :infinity)`.
 - The decoded shape of a table on a cycle that is reached by more than one path
   changed. It is decoded once, with the cuts it got on the first path, and that
   term is reused on the later paths, so a later path can hold a `{:tref, id}`
