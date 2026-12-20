@@ -58,12 +58,17 @@ defmodule Lua.VM.Stdlib.Utf8 do
   defp utf8_char(args, state) do
     state = Limits.charge_elements!(state, args)
 
-    iolist =
+    {pieces, _size} =
       args
       |> Enum.with_index(1)
-      |> Enum.map(fn {cp, idx} -> encode_one(cp, idx) end)
+      |> Enum.reduce({[], 0}, fn {cp, idx}, {acc, size} ->
+        piece = encode_one(cp, idx)
+        size = size + byte_size(piece)
+        Limits.check_string_size!(size, state.max_string_bytes, state)
+        {[piece | acc], size}
+      end)
 
-    {[IO.iodata_to_binary(iolist)], state}
+    {[pieces |> Enum.reverse() |> IO.iodata_to_binary()], state}
   end
 
   defp encode_one(cp, idx) do
