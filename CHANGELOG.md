@@ -49,6 +49,33 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
 
 ## [Unreleased]
 
+### Added
+- `Lua.new/1` option `:max_decode_nodes` caps the expanded size of a decoded
+  result. It is on by default (5,000,000); see the breaking default under
+  "Changed".
+- `Lua.VM.Display.Table`'s public `:peek` field can now be `:truncated`, for a
+  table past `:max_decode_nodes` in a `decode: false` result. Code that matches
+  `:peek` against a list, a map or `:circular` needs a clause for it.
+
+### Changed
+
+- **Breaking default: decoding a result of more than 5,000,000 nodes now
+  raises.** With default options, `Lua.eval!/3`, `Lua.decode!/2` and
+  `Lua.decode_list!/2` raise a `Lua.RuntimeException` ("decoded value exceeds
+  `:max_decode_nodes`") where they used to succeed. The count is over every
+  node, not only nodes repeated by sharing: the value and each table entry
+  count as one, so a plain flat table of 5,000,001 entries raises too. The cap
+  is on by default because most hosts run untrusted scripts. A host that
+  returns large results on purpose raises it with
+  `Lua.new(max_decode_nodes: 20_000_000)`, or removes it with
+  `Lua.new(max_decode_nodes: :infinity)`.
+- The decoded shape of a table on a cycle that is reached by more than one path
+  changed. It is decoded once, with the cuts it got on the first path, and that
+  term is reused on the later paths, so a later path can hold a `{:tref, id}`
+  (a `:circular` mark in a `decode: false` result) where it used to hold the
+  table's contents. This affects `Lua.eval!/3`, `Lua.decode!/2` and
+  `Lua.decode_list!/2`.
+
 ### Fixed
 
 - Storing under a nil table key (`t[nil] = 1`, `rawset(t, nil, 1)`,
@@ -84,6 +111,9 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
   metamethods, `__call`, `Lua.call_function/3`), so recursion through them
   raises `"stack overflow"` instead of exhausting the host.
 - A `__call` chain through callable tables is hop-limited like `__index`.
+- Decoding walks a shared table once instead of once per path, so a few
+  tables referencing each other no longer expand exponentially after the
+  script ends (#445).
 - `pcall` and `xpcall` return `"error in host function"` instead of the
   message of an exception raised by host code, which can quote host data.
   Errors raised for the script pass through unchanged. The
@@ -119,8 +149,9 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
 - Multiple assignment evaluates the table and key of indexed targets before
   any assignment, as Lua 5.3 §3.3.3 requires. `i, a[i] = i+1, 20` now sets
   `a[3]` (with `i` being 3 before), not `a[4]`, and `t, t.x = {}, 1` sets `x` on
-  the old table. Assignments whose targets do not depend on each other compile
-  to the same code as before.
+  the old table, including when a closure in a target's table or key captures a
+  local that an earlier target assigns. Assignments whose targets do not depend
+  on each other compile to the same code as before.
 - `math.random` and `math.randomseed` use a generator kept in the VM state, so
   a script can no longer reseed or draw from the host process's `:rand` state.
 - A local captured by a closure no longer goes stale when it is written inside
