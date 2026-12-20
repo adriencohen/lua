@@ -801,7 +801,7 @@ defmodule Lua do
   # exception is wrapped so callers pattern-match one type, read the raised Lua
   # value off `:value` and the category off `:kind`, and render with
   # `Exception.message/1`. In-Lua `pcall`/`xpcall` still project the raw §6.1
-  # value via `ProtectedCall.error_value/1` inside the VM; they never reach
+  # value inside the VM (`ProtectedCall.caught_value/1`); they never reach
   # this boundary.
   defp finish_call(%__MODULE__{} = lua, {:ok, results, new_state}) do
     {:ok, results, %{lua | state: new_state}}
@@ -1055,7 +1055,9 @@ defmodule Lua do
     Value.encode(value, state, fun_wrapper)
   rescue
     _e in [ArgumentError, FunctionClauseError] ->
-      reraise Lua.RuntimeException, "Failed to encode #{inspect(value)}", __STACKTRACE__
+      reraise Lua.RuntimeException,
+              ArgumentError.exception("Failed to encode #{inspect(value)}"),
+              __STACKTRACE__
   end
 
   @doc """
@@ -1085,7 +1087,9 @@ defmodule Lua do
     value |> unwrap_encoded!() |> Value.decode(state)
   rescue
     _e in [ArgumentError, KeyError] ->
-      reraise Lua.RuntimeException, "Failed to decode #{inspect(value)}", __STACKTRACE__
+      reraise Lua.RuntimeException,
+              ArgumentError.exception("Failed to decode #{inspect(value)}"),
+              __STACKTRACE__
   end
 
   @doc """
@@ -1104,14 +1108,16 @@ defmodule Lua do
     list |> Enum.map(&unwrap_encoded!/1) |> Value.decode_list(state)
   rescue
     _e in [ArgumentError, KeyError] ->
-      reraise Lua.RuntimeException, "Failed to decode #{inspect(list)}", __STACKTRACE__
+      reraise Lua.RuntimeException,
+              ArgumentError.exception("Failed to decode #{inspect(list)}"),
+              __STACKTRACE__
   end
 
   defp unwrap_encoded!(value) do
     value = Display.unwrap(value)
 
     if not Util.encoded?(value) do
-      raise Lua.RuntimeException, "Failed to decode #{inspect(value)}"
+      raise Lua.RuntimeException, ArgumentError.exception("Failed to decode #{inspect(value)}")
     end
 
     value
@@ -1301,26 +1307,12 @@ defmodule Lua do
 
       {data, %Lua{} = returned_lua} ->
         data = List.wrap(data)
-
-        if not Util.list_encoded?(data) do
-          raise Lua.RuntimeException,
-            function: function_name,
-            scope: module.scope(),
-            message: "deflua functions must return encoded data, got #{inspect(data)}"
-        end
-
+        validate_encoded!(data, function_name, module.scope())
         {data, returned_lua}
 
       data ->
         data = List.wrap(data)
-
-        if not Util.list_encoded?(data) do
-          raise Lua.RuntimeException,
-            function: function_name,
-            scope: module.scope(),
-            message: "deflua functions must return encoded data, got #{inspect(data)}"
-        end
-
+        validate_encoded!(data, function_name, module.scope())
         {data, lua}
     end
   catch
@@ -1376,14 +1368,21 @@ defmodule Lua do
      end}
   end
 
+  # Raised as a host exception: the message quotes host data.
   defp validate_encoded!(value, function_name, scope) do
     if not Util.list_encoded?(value) do
-      raise Lua.RuntimeException,
-        function: function_name,
-        scope: scope,
-        message: "deflua functions must return encoded data, got #{inspect(value)}"
+      unencoded_return =
+        ArgumentError.exception(
+          "#{callback_label(scope, function_name)} failed, " <>
+            "deflua functions must return encoded data, got #{inspect(value)}"
+        )
+
+      raise Lua.RuntimeException, unencoded_return
     end
   end
+
+  defp callback_label([], function_name), do: "#{function_name}()"
+  defp callback_label(scope, function_name), do: "#{Enum.join(scope, ".")}.#{function_name}()"
 
   defp to_lua_key(key) when is_atom(key), do: Atom.to_string(key)
   defp to_lua_key(key) when is_binary(key), do: key
