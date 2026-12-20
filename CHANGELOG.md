@@ -111,6 +111,10 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
   metamethods, `__call`, `Lua.call_function/3`), so recursion through them
   raises `"stack overflow"` instead of exhausting the host.
 - A `__call` chain through callable tables is hop-limited like `__index`.
+- A top-level `Lua.call_function/3` or `call_function!/3` starts from a fresh
+  `:max_instructions` budget, like `Lua.eval!/2`, so a host that keeps one
+  `%Lua{}` can call it any number of times. A call made from a host function
+  during an evaluation still charges that evaluation.
 - Decoding walks a shared table once instead of once per path, so a few
   tables referencing each other no longer expand exponentially after the
   script ends (#445).

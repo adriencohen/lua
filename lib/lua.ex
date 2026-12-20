@@ -137,6 +137,11 @@ defmodule Lua do
     Accepts a positive integer or `:infinity` for no limit. The budget is enforced at loop
     back-edges and call boundaries, so the default `:infinity` path carries no per-instruction
     cost. The budget is fresh per top-level evaluation and recoverable via `pcall`.
+    A top-level `Lua.eval!/2`, `Lua.call_function/3` or `Lua.call_function!/3` starts from a
+    fresh budget, so a host that keeps one `%Lua{}` and calls it repeatedly is never charged
+    for earlier calls. A call made from inside a running evaluation (a host function that a
+    script calls, which calls `Lua.call_function/3`) is part of that evaluation: it is
+    charged to the running budget and call depth and cannot reset them.
 
         iex> lua = Lua.new(max_instructions: 1000)
         iex> {[false, message], _lua} = Lua.eval!(lua, "return pcall(function() while true do end end)")
@@ -898,12 +903,21 @@ defmodule Lua do
     {:error, Executor.call_type_error(other, nil, state), state}
   end
 
-  # Host callbacks re-enter Lua through here, so the callee is charged like a library callback.
-  defp charge_and_call(function, args, %State{call_depth: call_depth} = state) do
-    {results, new_state} = call_uncharged(function, args, State.charge_call!(state))
-    {:ok, results, %{new_state | call_depth: call_depth}}
-  rescue
-    e -> {:error, e, recover_state(e, state)}
+  # A host call into Lua is charged like a library callback: one instruction and
+  # one level of `call_depth`. When no Lua is running on the state, this is a
+  # top-level host call and starts a fresh budget, exactly as `eval!/2` does;
+  # when Lua is running (a host function called by a script calling back in),
+  # it keeps charging the running evaluation's tally and depth, so a script
+  # cannot reset its own budget through a callback.
+  defp charge_and_call(function, args, %State{running: running} = state) do
+    entry = if running, do: state, else: %{state | instruction_count: 0, running: true}
+
+    try do
+      {results, new_state} = call_uncharged(function, args, State.charge_call!(entry))
+      {:ok, results, %{new_state | call_depth: entry.call_depth, running: running}}
+    rescue
+      e -> {:error, e, %{recover_state(e, entry) | running: running}}
+    end
   end
 
   defp call_uncharged({:lua_closure, proto, upvalues}, args, state) do

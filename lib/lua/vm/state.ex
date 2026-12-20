@@ -46,6 +46,12 @@ defmodule Lua.VM.State do
             # higher of the two is live (see `stamp_tally/2`). Never written
             # per opcode.
             instruction_count: 0,
+            # `true` while Lua code is running on this state (set by
+            # `Lua.VM.execute/3` and by a top-level `Lua.call_function/3`).
+            # A host callback re-entering Lua sees it and keeps charging the
+            # running evaluation's budget; a call made with it `false` is a
+            # new top-level evaluation and starts from a fresh budget.
+            running: false,
             metatables: %{},
             upvalue_cells: %{},
             open_upvalues: %{},
@@ -79,6 +85,7 @@ defmodule Lua.VM.State do
           max_decode_nodes: pos_integer() | :infinity,
           max_instructions: pos_integer() | :infinity,
           instruction_count: non_neg_integer(),
+          running: boolean(),
           metatables: map(),
           upvalue_cells: map(),
           tables: %{optional(non_neg_integer()) => Table.t()},
