@@ -11,6 +11,7 @@ defmodule Lua.VM.Stdlib do
   alias Lua.VM.AssertionError
   alias Lua.VM.Executor
   alias Lua.VM.Limits
+  alias Lua.VM.Numeric
   alias Lua.VM.ProtectedCall
   alias Lua.VM.RuntimeError
   alias Lua.VM.State
