@@ -94,6 +94,10 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
   quadratic.
 - Patterns raise `"too many captures"` past 32 captures and
   `"pattern too complex"` past 200 nested backtracks, as in PUC-Lua.
+- Multiple assignment to locals and parameters now evaluates every value
+  before assigning any, as Lua 5.3 §3.3.3 requires. A value that read a local
+  assigned earlier in the same statement saw the new value, so a swap
+  (`local a, b = 1, 2; a, b = b, a`) returned `2, 2` instead of `2, 1` (#455).
 - `math.random` and `math.randomseed` use a generator kept in the VM state, so
   a script can no longer reseed or draw from the host process's `:rand` state.
 - A local captured by a closure no longer goes stale when it is written inside
