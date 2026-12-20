@@ -63,6 +63,14 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
 - `string.gmatch` matches lazily, one match per iteration.
 
 ### Fixed
+
+- Storing under a nil table key (`t[nil] = 1`, `rawset(t, nil, 1)`,
+  `{[nil] = 1}`) now raises "table index is nil", as in PUC-Lua, instead of
+  silently succeeding. Reading `t[nil]` still yields `nil`, and a `__newindex`
+  handler still receives a nil key.
+- Storing under a NaN table key (`t[0/0] = 1`, `rawset(t, 0/0, 1)`) now raises
+  "table index is NaN", and `#` on a string is always its byte count whatever
+  `__len` the string metatable carries, as in PUC-Lua.
 - `#` on a value with no length (`nil`, a boolean, a number, a function) now
   raises `attempt to get length of a <type> value`, as Lua 5.3 does, instead of
   returning `0`. Scripts that relied on `#nil == 0` now fail; guard with
@@ -94,10 +102,43 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
   quadratic.
 - Patterns raise `"too many captures"` past 32 captures and
   `"pattern too complex"` past 200 nested backtracks, as in PUC-Lua.
+- `pcall` and `xpcall` return `"error in host function"` instead of the
+  message of an exception raised by host code, which can quote host data.
+  Errors raised for the script pass through unchanged. The
+  `Failed to encode ...` and `Failed to decode ...` errors from `Lua.encode!/2`
+  and `Lua.decode!/2` are host exceptions too, so a host function that hits one
+  gives `pcall` the generic message. The `Lua.RuntimeException` the host rescues
+  keeps the full text, but its `:original` is now an `%ArgumentError{}` (it was
+  a binary), as it is for a `deflua` that returns unencoded data (it was a
+  keyword list). Code that matched on the old shapes must change.
+- `rawget`, `rawset`, `rawequal`, `next`, `getmetatable`, `setmetatable`,
+  `tostring`, `tonumber` and `select` raise Lua's `"bad argument"` errors
+  instead of an Elixir exception or a silent default.
+- `os.date` raises a Lua error for an out-of-range time instead of an Elixir
+  `ArgumentError`.
+- Long numerals convert in linear time. A long integer literal made
+  `Lua.parse_chunk/1` raise `ArithmeticError`, and `tonumber`, string
+  arithmetic and `string.pack` did quadratic bignum work before failing.
+- Malformed hexadecimal numerals (`0x.`, `0x1p`) are a "Malformed number"
+  parse error instead of evaluating to `0.0` or `1.0`, and hexadecimal floats
+  are correctly rounded.
+- Numerals past the double range are `math.huge` instead of failing: the
+  literal `1e400` is `math.huge` (it was a compile error) and
+  `tonumber("1e400")` is `math.huge` (it was `nil`).
+- `tonumber("--1")` and `tonumber("--5", 10)` return `nil`, as Lua does. They
+  were accepted and returned `1` and `5`.
+- `string.pack` accepts any numeral string for an integer argument, such as
+  `" 0x10 "` or `"1e2"`. It previously accepted only a decimal integer string
+  and raised `bad argument (number expected)` for the rest.
 - Multiple assignment to locals and parameters now evaluates every value
   before assigning any, as Lua 5.3 §3.3.3 requires. A value that read a local
   assigned earlier in the same statement saw the new value, so a swap
   (`local a, b = 1, 2; a, b = b, a`) returned `2, 2` instead of `2, 1` (#455).
+- Multiple assignment evaluates the table and key of indexed targets before
+  any assignment, as Lua 5.3 §3.3.3 requires. `i, a[i] = i+1, 20` now sets
+  `a[3]` (with `i` being 3 before), not `a[4]`, and `t, t.x = {}, 1` sets `x` on
+  the old table. Assignments whose targets do not depend on each other compile
+  to the same code as before.
 - `math.random` and `math.randomseed` use a generator kept in the VM state, so
   a script can no longer reseed or draw from the host process's `:rand` state.
 - A local captured by a closure no longer goes stale when it is written inside
