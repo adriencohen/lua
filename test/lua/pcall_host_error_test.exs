@@ -27,6 +27,18 @@ defmodule Lua.PcallHostErrorTest do
       {:error, "employee not found"}
     end
 
+    deflua encode_failure(), state do
+      Lua.encode!(state, %{user: "u1", token: "hunter2", at: {1, 2}})
+    end
+
+    deflua decode_failure(), state do
+      Lua.decode!(state, {:db_password, "hunter2"})
+    end
+
+    deflua unencoded_return() do
+      {:db_password, "hunter2"}
+    end
+
     deflua call_back(callback), state do
       Lua.call_function!(state, callback, [])
     end
@@ -55,6 +67,55 @@ defmodule Lua.PcallHostErrorTest do
       lua = Lua.set!(Lua.new(), [:lookup], fn [_id] -> {:error, "secret-token"} end)
 
       assert {[false, @host_error_message], _} = Lua.eval!(lua, ~s|return pcall(lookup, "employee-42")|)
+    end
+  end
+
+  describe "Lua.encode!/2 and Lua.decode!/2 failures inside a host function" do
+    for call <- ["host.encode_failure()", "host.decode_failure()", "host.unencoded_return()"] do
+      test "#{call} reaches pcall as the generic message" do
+        assert [false, @host_error_message] = eval!("return pcall(#{String.replace(unquote(call), "()", "")})")
+      end
+
+      test "#{call} reaches xpcall and tostring as the generic message" do
+        assert [false, "handled: " <> @host_error_message] =
+                 eval!(
+                   ~s[return xpcall(function() return #{unquote(call)} end, function(m) return "handled: " .. tostring(m) end)]
+                 )
+      end
+    end
+
+    test "an uncaught encode failure keeps the full detail for the host" do
+      lua = Lua.load_api(Lua.new(), HostAPI)
+
+      exception = assert_raise Lua.RuntimeException, fn -> Lua.eval!(lua, "return host.encode_failure()") end
+
+      assert %ArgumentError{} = exception.original
+      assert Exception.message(exception) =~ ~s(Failed to encode %{)
+      assert Exception.message(exception) =~ "hunter2"
+    end
+
+    test "an uncaught decode failure keeps the full detail for the host" do
+      lua = Lua.load_api(Lua.new(), HostAPI)
+
+      exception = assert_raise Lua.RuntimeException, fn -> Lua.eval!(lua, "return host.decode_failure()") end
+
+      assert %ArgumentError{} = exception.original
+      assert Exception.message(exception) =~ "Failed to decode {:db_password, \"hunter2\"}"
+    end
+
+    test "an uncaught unencoded return keeps the full detail for the host" do
+      lua = Lua.load_api(Lua.new(), HostAPI)
+
+      exception = assert_raise Lua.RuntimeException, fn -> Lua.eval!(lua, "return host.unencoded_return()") end
+
+      assert %ArgumentError{} = exception.original
+      assert Exception.message(exception) =~ "deflua functions must return encoded data"
+    end
+
+    test "called directly from the host they still raise with the full detail" do
+      assert_raise Lua.RuntimeException, ~r/Failed to encode .*hunter2/, fn ->
+        Lua.encode!(Lua.new(), %{token: "hunter2", at: {1, 2}})
+      end
     end
   end
 

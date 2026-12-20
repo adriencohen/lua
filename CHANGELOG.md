@@ -71,7 +71,13 @@ is in the [`1.0.0-rc.0`](#100-rc0---2026-05-26) entry below.
   result is built (#425).
 - `pcall` and `xpcall` return `"error in host function"` instead of the
   message of an exception raised by host code, which can quote host data.
-  Errors raised for the script pass through unchanged.
+  Errors raised for the script pass through unchanged. The
+  `Failed to encode ...` and `Failed to decode ...` errors from `Lua.encode!/2`
+  and `Lua.decode!/2` are host exceptions too, so a host function that hits one
+  gives `pcall` the generic message. The `Lua.RuntimeException` the host rescues
+  keeps the full text, but its `:original` is now an `%ArgumentError{}` (it was
+  a binary), as it is for a `deflua` that returns unencoded data (it was a
+  keyword list). Code that matched on the old shapes must change.
 - `rawget`, `rawset`, `rawequal`, `next`, `getmetatable`, `setmetatable`,
   `tostring`, `tonumber` and `select` raise Lua's `"bad argument"` errors
   instead of an Elixir exception or a silent default.

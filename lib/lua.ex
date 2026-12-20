@@ -781,7 +781,7 @@ defmodule Lua do
   # exception is wrapped so callers pattern-match one type, read the raised Lua
   # value off `:value` and the category off `:kind`, and render with
   # `Exception.message/1`. In-Lua `pcall`/`xpcall` still project the raw §6.1
-  # value via `ProtectedCall.error_value/1` inside the VM; they never reach
+  # value inside the VM (`ProtectedCall.caught_value/1`); they never reach
   # this boundary.
   defp finish_call(%__MODULE__{} = lua, {:ok, results, new_state}) do
     {:ok, results, %{lua | state: new_state}}
@@ -1035,7 +1035,9 @@ defmodule Lua do
     Value.encode(value, state, fun_wrapper)
   rescue
     _e in [ArgumentError, FunctionClauseError] ->
-      reraise Lua.RuntimeException, "Failed to encode #{inspect(value)}", __STACKTRACE__
+      reraise Lua.RuntimeException,
+              ArgumentError.exception("Failed to encode #{inspect(value)}"),
+              __STACKTRACE__
   end
 
   @doc """
@@ -1063,13 +1065,15 @@ defmodule Lua do
     value = Display.unwrap(value)
 
     if not Util.encoded?(value) do
-      raise Lua.RuntimeException, "Failed to decode #{inspect(value)}"
+      raise Lua.RuntimeException, ArgumentError.exception("Failed to decode #{inspect(value)}")
     end
 
     Value.decode(value, state)
   rescue
     _e in [ArgumentError, KeyError] ->
-      reraise Lua.RuntimeException, "Failed to decode #{inspect(value)}", __STACKTRACE__
+      reraise Lua.RuntimeException,
+              ArgumentError.exception("Failed to decode #{inspect(value)}"),
+              __STACKTRACE__
   end
 
   @doc """
