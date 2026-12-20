@@ -190,10 +190,15 @@ defmodule Lua.VM.State do
   level, without a `call_stack` frame. The caller restores `call_depth`.
   """
   @spec charge_call!(t()) :: t()
-  def charge_call!(%__MODULE__{call_depth: call_depth, instruction_count: instruction_count} = state) do
-    ticked_state = %{state | instruction_count: tick!(state, instruction_count)}
+  def charge_call!(%__MODULE__{max_call_depth: :infinity, instruction_count: recorded} = state),
+    do: %{state | instruction_count: tick!(state, recorded), call_depth: state.call_depth + 1}
+
+  def charge_call!(%__MODULE__{call_depth: call_depth, max_call_depth: max, instruction_count: recorded} = state)
+      when call_depth < max, do: %{state | instruction_count: tick!(state, recorded), call_depth: call_depth + 1}
+
+  def charge_call!(%__MODULE__{instruction_count: recorded} = state) do
+    ticked_state = %{state | instruction_count: tick!(state, recorded)}
     check_call_depth!(ticked_state)
-    %{ticked_state | call_depth: call_depth + 1}
   end
 
   @doc """

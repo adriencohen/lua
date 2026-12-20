@@ -909,6 +909,13 @@ defmodule Lua do
   # when Lua is running (a host function called by a script calling back in),
   # it keeps charging the running evaluation's tally and depth, so a script
   # cannot reset its own budget through a callback.
+  defp charge_and_call(function, args, %State{max_instructions: :infinity, max_call_depth: :infinity} = state) do
+    {results, new_state} = call_uncharged(function, args, state)
+    {:ok, results, new_state}
+  rescue
+    e -> {:error, e, recover_state(e, state)}
+  end
+
   defp charge_and_call(function, args, %State{running: running} = state) do
     entry = if running, do: state, else: %{state | instruction_count: 0, running: true}
 
